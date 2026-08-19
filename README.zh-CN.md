@@ -1,0 +1,303 @@
+# hypr-migrate-lua
+
+用于将 Hyprland hyprlang 配置迁移到 Hyprland 0.55 引入的 Lua 配置 API 的 Go CLI。
+
+`hypr-migrate-lua` 可以分析现有 `.conf` 文件、转换单个文件或完整配置目录、校验生成的 Lua，并通过受控流程完成运行时检查、安装和回滚。遇到语义不明确的输入时，工具会保留醒目的人工复核提示，而不会静默猜测。
+
+[English](README.md) | 简体中文
+
+## 功能
+
+- 只分析 Hyprland 配置，不写入任何转换结果。
+- 转换单个文件，或保留完整的模块化目录结构。
+- 校验 Lua 语法、生成的引用以及 Hyprland 主配置。
+- 检查现有 Hyprland 实例，或启动临时嵌套会话进行验证。
+- 将通过校验的迁移结果安装到现有配置旁，并支持安全回滚。
+- 分别报告成功转换的配置项和需要人工复核的问题。
+
+## 目标
+
+- 保留现有的 `~/.config/hypr` 模块结构。
+- 默认将 Lua 文件生成到独立的输出目录。
+- 除非明确要求，否则绝不覆盖或启用当前正在使用的 Hyprland 配置。
+- 对不确定的转换标记 manual-review notes，而不是猜测转换结果。
+- 报告不支持的 directive，并在启用迁移后的配置前校验生成的 Lua。
+
+## 构建
+
+构建本地可执行文件：
+
+```bash
+mkdir -p bin
+go build -o ./bin/hypr-migrate-lua ./cmd/hypr-migrate-lua
+```
+
+或安装到 Go 的二进制目录：
+
+```bash
+go install ./cmd/hypr-migrate-lua
+```
+
+## 使用方法
+
+### 运行命令
+
+在源码目录中直接运行：
+
+```bash
+# 先看版本
+go run ./cmd/hypr-migrate-lua --version
+
+# 先分析当前 Hyprland 配置，只输出 report，不写 Lua
+go run ./cmd/hypr-migrate-lua analyze ~/.config/hypr
+
+# 转换单个文件到独立输出文件
+go run ./cmd/hypr-migrate-lua convert ~/.config/hypr/hyprland.conf --out ./out/hyprland.lua
+
+# 转换整个配置目录到独立输出目录
+go run ./cmd/hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+
+# 校验生成的 Lua 语法和 require 引用
+go run ./cmd/hypr-migrate-lua validate ./out
+
+# 再让 Hyprland 校验生成的主配置
+go run ./cmd/hypr-migrate-lua validate ./out --hyprland
+
+# 只读检查一个已经运行的 Hyprland 实例
+go run ./cmd/hypr-migrate-lua runtime-check --instance 1
+
+# 启动临时嵌套 Hyprland，并禁用生成的自启动模块
+go run ./cmd/hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+
+# 安装转换结果，或恢复上一个入口配置
+go run ./cmd/hypr-migrate-lua apply ./out
+go run ./cmd/hypr-migrate-lua rollback
+```
+
+构建到 `./bin` 后运行：
+
+```bash
+# 先看版本
+./bin/hypr-migrate-lua --version
+
+# 先分析当前 Hyprland 配置，只输出 report，不写 Lua
+./bin/hypr-migrate-lua analyze ~/.config/hypr
+
+# 转换单个文件到独立输出文件
+./bin/hypr-migrate-lua convert ~/.config/hypr/hyprland.conf --out ./out/hyprland.lua
+
+# 转换整个配置目录到独立输出目录
+./bin/hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+
+# 校验生成的 Lua 语法和 require 引用
+./bin/hypr-migrate-lua validate ./out
+
+# 再让 Hyprland 校验生成的主配置
+./bin/hypr-migrate-lua validate ./out --hyprland
+
+# 运行时检查、安装和回滚
+./bin/hypr-migrate-lua runtime-check --instance 1
+./bin/hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+./bin/hypr-migrate-lua apply ./out
+./bin/hypr-migrate-lua rollback
+```
+
+使用 `go install` 安装且 Go 二进制目录已加入 `PATH` 后运行：
+
+```bash
+hypr-migrate-lua analyze ~/.config/hypr
+hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+hypr-migrate-lua validate ./out
+hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua runtime-check --instance 1
+hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+hypr-migrate-lua apply ./out
+hypr-migrate-lua rollback
+```
+
+### 推荐迁移流程
+
+1. 运行 `analyze`，在不写入 Lua 的情况下检查适配情况。
+2. 运行 `convert-dir`，生成独立的输出目录。
+3. 运行 `validate`，并按需增加 `--hyprland`。
+4. 检查所有 `TODO: manual review` 和报告中的 flagged 项。
+5. 确认生成配置可用后，再运行 `apply`。
+
+目录扫描默认跳过：
+
+- `hyprlock.conf`
+- 后代目录中的 `hypr/`
+- `backup/`、`backups/` 和 `.backup/`
+
+这样可以减少非 Hyprland 主配置和备份文件带来的噪音。转换过程默认不会覆盖或启用正在使用的配置。
+
+### 校验生成的 Lua
+
+- `validate` 会对每个生成的 `.lua` 文件执行 `luac -p`。
+- 生成的 `require("./path.lua")` 目标必须存在。
+- 显式 `./` 引用以 Hyprland 主配置目录为根解析，并保留 `conf.d` 这类包含点号的目录名。
+- `validate --hyprland` 还会执行 `Hyprland --config ./out/hyprland.lua --verify-config`。
+
+Hyprland 的验证命令只检查配置，不会启动 compositor 会话。
+
+### 检查正在运行的 Hyprland 实例
+
+使用 `hyprctl instances` 显示的签名或数字索引：
+
+```bash
+hyprctl instances
+hypr-migrate-lua runtime-check --instance 1
+hypr-migrate-lua runtime-check --instance 0b26d6c18f61
+```
+
+`runtime-check` 只执行只读 `hyprctl` 查询，并报告：
+
+- 配置错误；
+- 已注册快捷键和窗口数量；
+- 已加载插件；
+- 最后 100 行滚动日志。
+
+单项查询失败后工具仍会继续，但只要有任何查询无法完成，最终退出状态就是失败。
+
+这份报告只能证明 Hyprland 暴露了所观察到的状态。它不会实际按下快捷键、启动匹配应用、验证插件界面，也不能把共享用户会话进程归因到某个 compositor 实例。
+
+### 启动嵌套验证会话
+
+请在已经设置 `WAYLAND_DISPLAY` 和 `XDG_RUNTIME_DIR` 的 Wayland 会话中运行。命令会：
+
+1. 将所选 `hyprland.lua` 所在目录复制到私有临时目录；
+2. 在副本中注释生成的 `require("./conf.d/execs.lua")` 和 `require("./custom/execs.lua")`；
+3. 如果其他启用的 Lua 文件包含无法识别的 `hyprland.start` handler，或导入这两个自启动模块，则拒绝启动；
+4. 使用临时副本执行 `Hyprland --config`，并通过精确进程 ID 找到新实例；
+5. 运行相同的只读检查；
+6. 使用 `hyprctl --instance <signature> dispatch 'hl.dsp.exit()'` 只退出该实例，必要时仅向记录的子进程 PID 发送信号。
+
+- 原始生成结果不会被编辑。
+- 成功或失败后都会删除临时配置和日志。
+- 启动失败时，错误信息会包含最后 40 行嵌套会话日志。
+- `SIGINT` 和 `SIGTERM` 只会触发针对已记录子进程的清理。
+- 嵌套和外层 compositor 共享用户 D-Bus 与 systemd 环境，因此嵌套模式不支持完整自启动。
+
+嵌套模式可以验证真实 Hyprland 进程能否加载配置副本并暴露运行状态。以下效果仍需要人工测试：
+
+- 实际快捷键动作；
+- 应用特定的窗口规则效果；
+- `hyprpm reload` 命令位于已禁用自启动文件中的插件；
+- DRM 和 portal 集成；
+- 锁屏、休眠和完整会话生命周期。
+
+### 应用和回滚转换配置
+
+`apply <out-dir>` 会依次：
+
+1. 使用 `luac` 校验转换目录；
+2. 将其复制到 `~/.config/hypr/lua/` 下以版本命名的子目录；
+3. 为该目录重写生成的根相对 `require("./...")`；
+4. 使用临时根 loader 执行 `Hyprland --verify-config`；
+5. 仅在校验通过后，原子替换 `~/.config/hypr/hyprland.lua` 并更新 `~/.config/hypr/lua/state.json`。
+
+安装后的目录结构如下：
+
+```text
+~/.config/hypr/
+├── hyprland.lua
+├── lua/
+│   ├── 20260819T120000Z/
+│   ├── backups/20260819T120000Z/
+│   └── state.json
+├── custom/scripts/
+└── existing .conf files and directories
+```
+
+- `custom/scripts`、已有 `.conf` 文件和已经激活的版本都不会被移动或删除。
+- 如果根 `hyprland.lua` 已存在，`apply` 会将其内容和权限备份到 `lua/backups/`。
+- `rollback` 会恢复该备份。
+- 首次安装前没有 Lua 入口时，回滚只删除工具创建的小型根 loader，并在对应备份目录保留副本。
+- 支持重复执行 apply 和 rollback。
+
+重要安全边界：
+
+- 两个命令都不会重载、退出或重启正在运行的 Hyprland 会话。
+- 变更会在下次启动 Hyprland 时生效。
+- 如果受管 loader 或已记录备份被编辑，或者状态文件损坏，工具会拒绝回滚。
+- 工具不会静默覆盖用户修改。
+
+使用 `--config-root <dir>` 可以安全测试其他配置根目录：
+
+```bash
+hypr-migrate-lua apply ./out --config-root /tmp/test-hypr
+hypr-migrate-lua rollback --config-root /tmp/test-hypr
+```
+
+### 检查生成的配置
+
+- 生成的 API 调用遵循当前 Hyprland Lua 配置文档。
+- 插件配置会用 `hl.plugin.<name> ~= nil` 保护，因此可选插件缺失时仍可继续校验。
+- 重复的 hyprbars 按钮会生成独立的 `hl.plugin.hyprbars.add_button(...)` 调用，而不是重复 Lua 表键。
+
+窗口规则的 `size` 只有一个值时：
+
+- 该值会被视为宽度；
+- `monitor_w`/`window_w` 会转换为 `monitor_h`/`window_h`，用于推导高度；
+- 原值没有坐标轴变量时使用 `window_h`；
+- 规则仍保持启用，并在附近生成 `TODO` 和 flagged 报告提示。
+
+其他语义不明确的配置仍会标记为 `TODO: manual review`。
+
+结构化规则采用与官方示例相近的混合格式：
+
+- 简短规则保持单行；
+- 带推导注释的规则展开为多行；
+- 同时包含嵌套表且字段超过两个的规则展开为多行；
+- 单行表示超过 100 个显示字符时，使用嵌套缩进和尾逗号展开。
+
+### 官方参考
+
+官方参考：[Lua 配置入口](https://wiki.hypr.land/Configuring/Start/)、[Lua 变量](https://wiki.hypr.land/Configuring/Basics/Variables/)、[手势](https://wiki.hypr.land/Configuring/Advanced-and-Cool/Gestures/)、[窗口规则](https://wiki.hypr.land/Configuring/Basics/Window-Rules/) 和 [hyprbars Lua 配置](https://github.com/hyprwm/hyprland-plugins/tree/main/hyprbars#buttons-config)。
+
+## 指令转换适配情况
+
+转换器采用保守策略：只有在 hyprlang 语义能够高可信地映射到当前 Lua API 时，才会标记为已支持。
+
+| 状态 | Hyprlang 输入 | 转换行为 |
+| --- | --- | --- |
+| 已支持 | `source`、section 键值配置、`$name` 变量 | 生成 Lua 加载调用、配置表和可跨模块共享的全局变量。 |
+| 已支持 | `env`、`exec`、`exec-once`、`exec-shutdown` | 生成环境变量、直接执行、启动和关闭事件调用。 |
+| 已支持 | `monitor`、`bindo`、`bindp`、`submap` | 转换常见显示器定义、长按/绕过应用抑制快捷键和子映射。 |
+| 已支持 | `workspace`、`layerrule`、`windowrule`、`windowrulev2` | 生成结构化工作区、Layer 和窗口规则。 |
+| 已支持 | `gesture`、`bezier`、`animation`、`permission` | 转换这些指令中常见且已有文档依据的字段。 |
+| 部分支持 | `envd` | 生成 `hl.env(...)`，并提示人工检查旧的 systemd/D-Bus 传播语义。 |
+| 部分支持 | 其他 `bind*` 形式 | 转换已知 flag 和常用 dispatcher；未知 dispatcher 保留为人工复核项。 |
+| 不支持 | `execr-once` | 因尚未确认等价 Lua 语义，原始输入会以 `TODO: manual review` 保留。 |
+
+不支持或语义不确定的输入会保留在生成的注释中，并写入转换报告。应用迁移结果前应检查所有 flagged 项。
+
+## 发布产物
+
+版本标签会触发 Linux AMD64 和 ARM64 构建，每个 Release 包含压缩后的二进制文件及校验和文件。在某个版本标签实际运行前，本地交叉编译和工作流静态校验不能证明 GitHub Release 发布链路已经端到端执行成功。
+
+## 测试
+
+```bash
+go test ./...
+go test -race ./...
+go test -cover ./...
+```
+
+运行单个包或单个测试：
+
+```bash
+go test ./cmd/hypr-migrate-lua
+go test ./internal/converter -run TestGenerateConfigSection
+```
+
+## 开发
+
+```bash
+go run ./cmd/hypr-migrate-lua --version
+gofmt -w cmd internal
+```
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。

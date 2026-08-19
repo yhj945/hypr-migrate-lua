@@ -1,0 +1,22 @@
+# Build artifacts
+/hypr-migrate-lua
+/bin/
+/dist/
+
+# Generated migration output
+/out/
+/generated/
+
+# Local and internal project data
+/docs/
+/testdata/
+*.log
+CLAUDE.md
+
+# Local editor files
+.vscode/
+.idea/
+
+# Go test artifacts
+*.test
+coverage.out

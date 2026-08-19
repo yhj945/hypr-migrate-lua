@@ -1,0 +1,309 @@
+# hypr-migrate-lua
+
+Go CLI for migrating Hyprland hyprlang configuration to the Lua configuration API introduced in Hyprland 0.55.
+
+`hypr-migrate-lua` analyzes existing `.conf` files, converts individual files or complete configuration trees, validates the generated Lua, and provides guarded workflows for runtime checks, installation, and rollback. Ambiguous input remains visible as a manual-review note instead of being silently guessed.
+
+English | [简体中文](README.zh-CN.md)
+
+## Features
+
+- Analyze a Hyprland configuration without writing output.
+- Convert one file or preserve a complete modular directory structure.
+- Validate Lua syntax, generated imports, and the main config through Hyprland.
+- Inspect an existing or temporary nested Hyprland session.
+- Install a verified migration beside the existing configuration and roll it back safely.
+- Report conversion coverage and manual-review items separately.
+
+## Goals
+
+- Preserve the existing `~/.config/hypr` module structure.
+- Generate Lua files in a separate output directory by default.
+- Never overwrite or enable the live Hyprland config unless explicitly requested.
+- Mark uncertain conversions with manual-review notes instead of guessing.
+- Report unsupported directives and validate generated Lua before enabling migrated configs.
+
+## Build
+
+Build a local executable:
+
+```bash
+mkdir -p bin
+go build -o ./bin/hypr-migrate-lua ./cmd/hypr-migrate-lua
+```
+
+Or install it into your Go binary path:
+
+```bash
+go install ./cmd/hypr-migrate-lua
+```
+
+## Usage
+
+### Run the CLI
+
+From the source tree:
+
+```bash
+# Check the version first
+go run ./cmd/hypr-migrate-lua --version
+
+# Analyze the current Hyprland config; this only prints a report and writes no Lua
+go run ./cmd/hypr-migrate-lua analyze ~/.config/hypr
+
+# Convert one file to a separate output file
+go run ./cmd/hypr-migrate-lua convert ~/.config/hypr/hyprland.conf --out ./out/hyprland.lua
+
+# Convert the whole config directory to a separate output directory
+go run ./cmd/hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+
+# Validate generated Lua syntax and require references
+go run ./cmd/hypr-migrate-lua validate ./out
+
+# Also ask Hyprland to verify the generated main config
+go run ./cmd/hypr-migrate-lua validate ./out --hyprland
+
+# Inspect an already-running Hyprland instance without changing it
+go run ./cmd/hypr-migrate-lua runtime-check --instance 1
+
+# Start a temporary nested Hyprland with autostart modules disabled, inspect it, and exit it
+go run ./cmd/hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+
+# Validate and install the converted output for the next real Hyprland start
+go run ./cmd/hypr-migrate-lua apply ./out
+
+# Restore the previous root hyprland.lua entrypoint
+go run ./cmd/hypr-migrate-lua rollback
+```
+
+After building to `./bin`:
+
+```bash
+# Check the version first
+./bin/hypr-migrate-lua --version
+
+# Analyze the current Hyprland config; this only prints a report and writes no Lua
+./bin/hypr-migrate-lua analyze ~/.config/hypr
+
+# Convert one file to a separate output file
+./bin/hypr-migrate-lua convert ~/.config/hypr/hyprland.conf --out ./out/hyprland.lua
+
+# Convert the whole config directory to a separate output directory
+./bin/hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+
+# Validate generated Lua syntax and require references
+./bin/hypr-migrate-lua validate ./out
+
+# Also ask Hyprland to verify the generated main config
+./bin/hypr-migrate-lua validate ./out --hyprland
+
+# Inspect an already-running Hyprland instance without changing it
+./bin/hypr-migrate-lua runtime-check --instance 1
+
+# Safely launch and inspect a temporary nested Hyprland
+./bin/hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+
+# Install or roll back the converted output
+./bin/hypr-migrate-lua apply ./out
+./bin/hypr-migrate-lua rollback
+```
+
+After `go install`, when the Go binary directory is in `PATH`:
+
+```bash
+hypr-migrate-lua analyze ~/.config/hypr
+hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
+hypr-migrate-lua validate ./out
+hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua runtime-check --instance 1
+hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
+hypr-migrate-lua apply ./out
+hypr-migrate-lua rollback
+```
+
+### Recommended migration flow
+
+1. Run `analyze` to review coverage without writing Lua.
+2. Run `convert-dir` to create a separate output tree.
+3. Run `validate`, optionally with `--hyprland`.
+4. Review every `TODO: manual review` and flagged report item.
+5. Use `apply` only after the generated configuration is ready.
+
+Directory scans skip these paths by default:
+
+- `hyprlock.conf`
+- descendant `hypr/` directories
+- `backup/`, `backups/`, and `.backup/`
+
+This reduces noise from non-Hyprland main configs and backups. Conversion does not overwrite or enable the live configuration by default.
+
+### Validate generated Lua
+
+- `validate` runs `luac -p` on every generated `.lua` file.
+- Generated `require("./path.lua")` targets must exist.
+- Explicit `./` imports resolve from the main Hyprland config directory and preserve names containing dots, such as `conf.d`.
+- `validate --hyprland` also runs `Hyprland --config ./out/hyprland.lua --verify-config`.
+
+The Hyprland verification command checks configuration; it does not launch a compositor session.
+
+### Check a running Hyprland instance
+
+Use the signature or numeric index shown by `hyprctl instances`:
+
+```bash
+hyprctl instances
+hypr-migrate-lua runtime-check --instance 1
+hypr-migrate-lua runtime-check --instance 0b26d6c18f61
+```
+
+`runtime-check` performs read-only `hyprctl` queries and reports:
+
+- configuration errors;
+- registered bind and window counts;
+- loaded plugins; and
+- the last 100 rolling-log lines.
+
+It continues after an individual query fails and returns an unsuccessful exit status if any query could not be completed.
+
+The report proves only that Hyprland exposes the observed state. It does not press shortcuts, launch matching applications, verify plugin UI behavior, or attribute shared user-session processes to one compositor instance.
+
+### Launch a nested validation session
+
+Run nested validation from an existing Wayland session with `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` set. The command:
+
+1. copies the directory containing the selected `hyprland.lua` to a private temporary directory;
+2. comments out generated `require("./conf.d/execs.lua")` and `require("./custom/execs.lua")` lines in that copy;
+3. refuses to launch if another enabled Lua file contains an unrecognized `hyprland.start` handler or imports either generated autostart module;
+4. launches `Hyprland --config` against the temporary copy and finds the new instance by its exact process ID;
+5. runs the same read-only runtime checks; and
+6. exits only that instance with `hyprctl --instance <signature> dispatch 'hl.dsp.exit()'`, falling back to signals sent only to the recorded child PID if necessary.
+
+- The original generated output is never edited.
+- Temporary configuration and log files are removed after success or failure.
+- A failed launch includes the last 40 nested-log lines.
+- `SIGINT` and `SIGTERM` trigger cleanup limited to the recorded child.
+- Full autostart is deliberately unsupported because nested and outer compositors share the user D-Bus and systemd environment.
+
+Nested mode verifies that a real Hyprland process can load the copied Lua configuration and expose runtime state. Manual testing is still required for:
+
+- physical shortcut actions;
+- application-specific window-rule effects;
+- plugins whose `hyprpm reload` command lives in a disabled autostart file;
+- DRM and portal integration; and
+- lock, suspend, and full-session lifecycle behavior.
+
+### Apply and roll back a converted config
+
+`apply <out-dir>` performs these steps:
+
+1. validates the converted tree with `luac`;
+2. copies it into a version-named child of `~/.config/hypr/lua/`;
+3. rewrites generated root-relative `require("./...")` calls for that location;
+4. runs `Hyprland --verify-config` against a temporary root-level loader; and
+5. atomically replaces `~/.config/hypr/hyprland.lua` and updates `~/.config/hypr/lua/state.json` only after validation passes.
+
+Installed files use this layout:
+
+```text
+~/.config/hypr/
+├── hyprland.lua
+├── lua/
+│   ├── 20260819T120000Z/
+│   ├── backups/20260819T120000Z/
+│   └── state.json
+├── custom/scripts/
+└── existing .conf files and directories
+```
+
+- `custom/scripts`, existing `.conf` files, and activated releases are never moved or deleted.
+- An existing root `hyprland.lua` is backed up with its contents and permissions under `lua/backups/`.
+- `rollback` restores that backup.
+- After a first-time installation with no previous Lua entrypoint, rollback removes only the small tool-created root loader and keeps a copy in the matching backup directory.
+- Repeated apply and rollback operations are supported.
+
+Important safety boundaries:
+
+- Neither command reloads, exits, or restarts a running Hyprland session.
+- Changes take effect on the next Hyprland start.
+- Rollback is refused if the managed loader or recorded backup was edited, or if the state file is corrupt.
+- User changes are never silently overwritten.
+
+Use `--config-root <dir>` to test another configuration root safely:
+
+```bash
+hypr-migrate-lua apply ./out --config-root /tmp/test-hypr
+hypr-migrate-lua rollback --config-root /tmp/test-hypr
+```
+
+### Review generated configuration
+
+- Generated API calls follow the current Hyprland Lua configuration documentation.
+- Plugin configuration is guarded with `hl.plugin.<name> ~= nil`, so verification can continue when an optional plugin is absent.
+- Repeated hyprbars buttons become separate `hl.plugin.hyprbars.add_button(...)` calls instead of duplicate Lua table keys.
+
+For a one-value window-rule `size`:
+
+- the value is treated as width;
+- `monitor_w`/`window_w` becomes `monitor_h`/`window_h` for the inferred height;
+- `window_h` is used when the original value has no axis variable; and
+- the generated rule stays active, with a nearby `TODO` and a flagged report note.
+
+Other ambiguous constructs remain marked with `TODO: manual review`.
+
+Structured rules use a mixed formatting style similar to the official examples:
+
+- short, simple rules stay on one line;
+- rules with inference comments expand to multiple lines;
+- rules with more than two fields plus a nested table expand to multiple lines; and
+- inline forms longer than 100 display characters expand with nested indentation and trailing commas.
+
+### Official references
+
+Official references: [Lua configuration start](https://wiki.hypr.land/Configuring/Start/), [Lua variables](https://wiki.hypr.land/Configuring/Basics/Variables/), [gestures](https://wiki.hypr.land/Configuring/Advanced-and-Cool/Gestures/), [window rules](https://wiki.hypr.land/Configuring/Basics/Window-Rules/), and [hyprbars Lua configuration](https://github.com/hyprwm/hyprland-plugins/tree/main/hyprbars#buttons-config).
+
+## Directive conversion coverage
+
+The converter is intentionally conservative. A directive is reported as supported only when its hyprlang behavior can be represented by the current Lua API with high confidence.
+
+| Status | Hyprlang input | Conversion behavior |
+| --- | --- | --- |
+| Supported | `source`, section key/value config, `$name` variables | Generates Lua loading, configuration tables, and shared globals. |
+| Supported | `env`, `exec`, `exec-once`, `exec-shutdown` | Generates environment, direct execution, startup, and shutdown calls. |
+| Supported | `monitor`, `bindo`, `bindp`, `submap` | Converts common monitor definitions, long-press and inhibition-bypass binds, and submaps. |
+| Supported | `workspace`, `layerrule`, `windowrule`, `windowrulev2` | Generates structured workspace, layer, and window rules. |
+| Supported | `gesture`, `bezier`, `animation`, `permission` | Converts the common documented fields for these directives. |
+| Partial | `envd` | Generates `hl.env(...)` and flags the old systemd/D-Bus propagation semantics for review. |
+| Partial | other `bind*` forms | Converts known flags and common dispatchers; unknown dispatchers remain manual review. |
+| Unsupported | `execr-once` | Preserves the input as a `TODO: manual review` because equivalent Lua semantics are not confirmed. |
+
+Unsupported or uncertain input is retained in generated comments and included in the conversion report. Always review flagged items before applying a migration.
+
+## Releases
+
+Version tags trigger release builds for Linux AMD64 and ARM64. Each release contains compressed binaries and a checksum file. Until a tagged workflow has run for a particular revision, local cross-compilation and workflow validation do not prove the hosted GitHub Release path end to end.
+
+## Testing
+
+```bash
+go test ./...
+go test -race ./...
+go test -cover ./...
+```
+
+Run a single package or test:
+
+```bash
+go test ./cmd/hypr-migrate-lua
+go test ./internal/converter -run TestGenerateConfigSection
+```
+
+## Development
+
+```bash
+go run ./cmd/hypr-migrate-lua --version
+gofmt -w cmd internal
+```
+
+## License
+
+Licensed under the [MIT License](LICENSE).

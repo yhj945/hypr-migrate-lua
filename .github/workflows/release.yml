@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build linux/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch:
+          - amd64
+          - arm64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build archive
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          GOOS: linux
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          artifact="hypr-migrate-lua-${GOOS}-${GOARCH}"
+          CGO_ENABLED=0 go build \
+            -trimpath \
+            -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "${artifact}/hypr-migrate-lua" \
+            ./cmd/hypr-migrate-lua
+          cp README.md README.zh-CN.md LICENSE "${artifact}/"
+          tar -czf "${artifact}.tar.gz" "${artifact}"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypr-migrate-lua-linux-${{ matrix.goarch }}
+          path: hypr-migrate-lua-linux-${{ matrix.goarch }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hypr-migrate-lua-linux-*
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: sha256sum hypr-migrate-lua-linux-*.tar.gz > SHA256SUMS
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            hypr-migrate-lua-linux-*.tar.gz
+            SHA256SUMS
