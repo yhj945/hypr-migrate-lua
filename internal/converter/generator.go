@@ -423,7 +423,16 @@ func ruleSectionEntries(section Section, workspace bool) ([]tableEntry, *sizeInf
 					continue
 				}
 			}
-			entries = append(entries, tableEntry{key: key, value: formatBoolish(n.Value)})
+			var value string
+			switch key {
+			case "animation":
+				value = luaQuote(n.Value)
+			case "border_size":
+				value = formatValue(n.Value)
+			default:
+				value = formatBoolish(n.Value)
+			}
+			entries = append(entries, tableEntry{key: key, value: value})
 		case Directive:
 			if !workspace || n.Name != "workspace" {
 				return nil, nil, false

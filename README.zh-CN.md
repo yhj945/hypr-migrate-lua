@@ -11,6 +11,7 @@
 - 只分析 Hyprland 配置，不写入任何转换结果。
 - 转换单个文件，或保留完整的模块化目录结构。
 - 校验 Lua 语法、生成的引用以及 Hyprland 主配置。
+- 检查 Hyprland、Hypridle 和自定义脚本中的旧 `hyprctl` 调用，可按需扫描其他桌面组件并输出补丁。
 - 检查现有 Hyprland 实例，或启动临时嵌套会话进行验证。
 - 将通过校验的迁移结果安装到现有配置旁，并支持安全回滚。
 - 分别报告成功转换的配置项和需要人工复核的问题。
@@ -63,6 +64,9 @@ go run ./cmd/hypr-migrate-lua validate ./out
 # 再让 Hyprland 校验生成的主配置
 go run ./cmd/hypr-migrate-lua validate ./out --hyprland
 
+# 单独检查桌面配置中的旧命令
+go run ./cmd/hypr-migrate-lua check-hyprctl
+
 # 只读检查一个已经运行的 Hyprland 实例
 go run ./cmd/hypr-migrate-lua runtime-check --instance 1
 
@@ -95,6 +99,9 @@ go run ./cmd/hypr-migrate-lua rollback
 # 再让 Hyprland 校验生成的主配置
 ./bin/hypr-migrate-lua validate ./out --hyprland
 
+# 单独检查桌面配置中的旧命令
+./bin/hypr-migrate-lua check-hyprctl
+
 # 运行时检查、安装和回滚
 ./bin/hypr-migrate-lua runtime-check --instance 1
 ./bin/hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
@@ -109,6 +116,7 @@ hypr-migrate-lua analyze ~/.config/hypr
 hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
 hypr-migrate-lua validate ./out
 hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua check-hyprctl
 hypr-migrate-lua runtime-check --instance 1
 hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
 hypr-migrate-lua apply ./out
@@ -120,12 +128,12 @@ hypr-migrate-lua rollback
 1. 运行 `analyze`，在不写入 Lua 的情况下检查适配情况。
 2. 运行 `convert-dir`，生成独立的输出目录。
 3. 运行 `validate`，并按需增加 `--hyprland`。
-4. 检查所有 `TODO: manual review` 和报告中的 flagged 项。
+4. 检查所有 `TODO: manual review` 和报告中的 flagged 项，并运行 `check-hyprctl` 检查配置和脚本对 Hyprland 的命令调用。
 5. 确认生成配置可用后，再运行 `apply`。
 
-目录扫描默认跳过：
+目录转换默认跳过：
 
-- `hyprlock.conf`
+- 配套工具的 `hypridle.conf`、`hyprlock.conf` 和 `hyprpaper.conf`
 - 后代目录中的 `hypr/`
 - `backup/`、`backups/` 和 `.backup/`
 
@@ -139,6 +147,24 @@ hypr-migrate-lua rollback
 - `validate --hyprland` 还会执行 `Hyprland --config ./out/hyprland.lua --verify-config`。
 
 Hyprland 的验证命令只检查配置，不会启动 compositor 会话。
+
+### 检查旧版 hyprctl 命令
+
+单独运行 `check-hyprctl` 检查旧命令，默认扫描当前用户配置目录下的 `hypr/`。可用 `--config-home` 指定其他配置根目录。要额外检查其他组件，用 `--include` 指定文件或目录，可重复使用。相对路径以配置根目录为基准，绝对路径也须位于该目录内。
+
+```bash
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+hypr-migrate-lua check-hyprctl
+# 可选示例，仅在配置了 Waybar 时加入
+hypr-migrate-lua check-hyprctl --include waybar
+hypr-migrate-lua check-hyprctl --config-home "$config_home" --patch > ./hyprctl.patch
+```
+
+- 默认检查 `hypr/` 下的 `.conf` 和 `.lua`，包括 `hypridle.conf` 和内嵌 `exec`，也检查 `hypr/custom/scripts/` 中的常见脚本和带 `#!` 行的无扩展名脚本。额外指定的目录会扫描常见文本配置与脚本格式。跳过符号链接、备份目录及常见依赖目录。
+- 每条结果包含文件名、行号和替换建议。这是静态检查，通过变量拼接或运行时生成的命令可能需要进一步核查。
+- 用途标签区分当前配置、未启用插件、旧配置、测试样例和用途未知，并注明判断依据。通过入口和静态引用确认的是配置中已接入的调用，实际执行情况仍需另行验证。若能将当前 Hyprland 会话与扫描的配置对应起来，工具会只读查询已加载插件。无法查询或无法确认归属时，插件用途标为未知。
+- `--patch` 将统一 diff 写到标准输出，把报告写到标准错误。Hypridle 支持的命令字段或 Hyprland 独立 `exec` 指令中的字面量 `hyprctl dispatch dpms off/on` 可以生成补丁。含管道、组合命令或语义不确定的项需要人工复核。补丁为空表示没有可生成补丁的项。
+- 检查过程只读配置，不执行发现的命令。请先查看补丁内容。补丁非空时，可以用 `patch --dry-run -p1 -d "$config_home" < ./hyprctl.patch` 试应用。发现旧命令本身不算检查失败。
 
 ### 检查正在运行的 Hyprland 实例
 

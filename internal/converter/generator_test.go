@@ -512,6 +512,37 @@ func TestGenerateWindowMoveAndFullscreenStateUseLuaTables(t *testing.T) {
 	}
 }
 
+func TestGenerateFullscreenAndWorkspaceBinds(t *testing.T) {
+	input := ConversionInput{File: "keybinds.conf", Source: `bind = SUPER, D, fullscreen, 1
+bind = SUPER, F, fullscreen, 0
+bind = SUPER SHIFT, F, fullscreen, 0 unset
+bind = SUPER, Left, workspace, -1
+bind = SUPER, 2, workspace, 2
+bind = SUPER SHIFT, Left, movetoworkspacesilent, -1
+bind = SUPER SHIFT, S, movetoworkspacesilent, special
+bind = SUPER SHIFT, 2, movetoworkspace, 2
+`}
+	lua, report, err := Convert(input)
+	if err != nil {
+		t.Fatalf("Convert returned error: %v", err)
+	}
+	want := `hl.bind("SUPER + D", hl.dsp.window.fullscreen({ mode = "maximized" }))
+hl.bind("SUPER + F", hl.dsp.window.fullscreen({ mode = "fullscreen" }))
+hl.bind("SUPER + SHIFT + F", hl.dsp.window.fullscreen({ mode = "fullscreen", action = "unset" }))
+hl.bind("SUPER + Left", hl.dsp.focus({ workspace = "-1" }))
+hl.bind("SUPER + 2", hl.dsp.focus({ workspace = 2 }))
+hl.bind("SUPER + SHIFT + Left", hl.dsp.window.move({ workspace = "-1", follow = false }))
+hl.bind("SUPER + SHIFT + S", hl.dsp.window.move({ workspace = "special", follow = false }))
+hl.bind("SUPER + SHIFT + 2", hl.dsp.window.move({ workspace = 2 }))
+`
+	if lua != want {
+		t.Fatalf("unexpected Lua output:\nwant:\n%s\ngot:\n%s", want, lua)
+	}
+	if report.Translated != 8 || report.Flagged != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+}
+
 func TestGenerateLongPressAndInhibitBypassBindFlags(t *testing.T) {
 	input := ConversionInput{File: "keybinds.conf", Source: "bindo=SUPER,X,exec,playerctl next\nbindp=SUPER,Y,exec,notify-send bypass\n"}
 	lua, report, err := Convert(input)

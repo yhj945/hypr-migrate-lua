@@ -211,6 +211,41 @@ func TestRunConvertDirWritesLuaFilesAndPrintsReport(t *testing.T) {
 	}
 }
 
+func TestMigrationReportsOnlyConversionWithLegacyHyprctl(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", tmp)
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmp, "no-session"))
+	root := filepath.Join(tmp, "hypr")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const legacyCommand = "hyprctl dispatch workspace 2"
+	if err := os.WriteFile(filepath.Join(root, "hyprland.conf"), []byte("exec-once = "+legacyCommand+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	outRoot := filepath.Join(tmp, "out")
+	for _, args := range [][]string{{"analyze", root}, {"convert-dir", root, "--out", outRoot}} {
+		t.Run(args[0], func(t *testing.T) {
+			stdout := captureStdout(t, func() {
+				if err := run(args); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if want := "converted config items: 1\nreview warnings: 0\n"; stdout != want {
+				t.Fatalf("expected conversion report only: want %q, got %q", want, stdout)
+			}
+		})
+	}
+	data, err := os.ReadFile(filepath.Join(outRoot, "hyprland.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), legacyCommand) {
+		t.Fatalf("expected the command to be preserved in converted Lua, got:\n%s", data)
+	}
+}
+
 func TestRunAnalyzeSkipsNonHyprlandConfigTrees(t *testing.T) {
 	tmp := t.TempDir()
 	root := filepath.Join(tmp, "hypr")

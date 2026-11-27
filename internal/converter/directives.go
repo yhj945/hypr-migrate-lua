@@ -493,8 +493,10 @@ func bindDispatcherExpression(dispatcher string, argument string, mouse bool, ct
 		return "hl.dsp.focus({ direction = " + luaQuote(argument) + " })", true
 	case "workspace":
 		return "hl.dsp.focus({ workspace = " + formatDispatcherArgument(argument) + " })", true
-	case "movetoworkspace", "movetoworkspacesilent":
+	case "movetoworkspace":
 		return "hl.dsp.window.move({ workspace = " + formatDispatcherArgument(argument) + " })", true
+	case "movetoworkspacesilent":
+		return "hl.dsp.window.move({ workspace = " + formatDispatcherArgument(argument) + ", follow = false })", true
 	case "togglespecialworkspace":
 		return "hl.dsp.workspace.toggle_special(" + luaQuote(argument) + ")", true
 	case "killactive", "closewindow":
@@ -502,10 +504,7 @@ func bindDispatcherExpression(dispatcher string, argument string, mouse bool, ct
 	case "togglefloating":
 		return "hl.dsp.window.float({ action = \"toggle\" })", true
 	case "fullscreen":
-		if argument == "" {
-			return "hl.dsp.window.fullscreen()", true
-		}
-		return "hl.dsp.window.fullscreen(" + luaQuote(argument) + ")", true
+		return fullscreenDispatcherExpression(argument)
 	case "fullscreenstate":
 		expr, ok := fullscreenStateTableExpression(argument)
 		return "hl.dsp.window.fullscreen_state(" + expr + ")", ok
@@ -916,6 +915,35 @@ func directionName(argument string) (string, bool) {
 	}
 }
 
+func fullscreenDispatcherExpression(argument string) (string, bool) {
+	fields := strings.Fields(argument)
+	if len(fields) == 0 {
+		return "hl.dsp.window.fullscreen()", true
+	}
+	if len(fields) > 2 {
+		return "", false
+	}
+	var mode string
+	switch fields[0] {
+	case "0":
+		mode = "fullscreen"
+	case "1":
+		mode = "maximized"
+	default:
+		return "", false
+	}
+	options := "mode = " + luaQuote(mode)
+	if len(fields) == 2 {
+		switch fields[1] {
+		case "toggle", "set", "unset":
+			options += ", action = " + luaQuote(fields[1])
+		default:
+			return "", false
+		}
+	}
+	return "hl.dsp.window.fullscreen({ " + options + " })", true
+}
+
 func fullscreenStateTableExpression(argument string) (string, bool) {
 	fields := strings.Fields(argument)
 	if len(fields) != 2 {
@@ -926,7 +954,7 @@ func fullscreenStateTableExpression(argument string) (string, bool) {
 
 func formatDispatcherArgument(argument string) string {
 	argument = strings.TrimSpace(argument)
-	if argument != "" && argument[0] != '+' {
+	if argument != "" && argument[0] != '+' && argument[0] != '-' {
 		if _, err := strconv.Atoi(argument); err == nil {
 			return argument
 		}

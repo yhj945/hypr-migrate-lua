@@ -59,6 +59,8 @@ func run(args []string) error {
 		return runConvertDir(flags.Args()[1:])
 	case "analyze":
 		return runAnalyze(flags.Args()[1:])
+	case "check-hyprctl":
+		return runCheckHyprctl(flags.Args()[1:], os.Stdout, os.Stderr)
 	case "validate":
 		return runValidate(flags.Args()[1:])
 	case "runtime-check":
@@ -558,6 +560,7 @@ Usage:
   hypr-migrate-lua help
   hypr-migrate-lua --version
   hypr-migrate-lua analyze <path>
+  hypr-migrate-lua check-hyprctl [--config-home <dir>] [--include <path>]... [--patch]
   hypr-migrate-lua convert <file> --out <file>
   hypr-migrate-lua convert-dir <dir> --out <dir>
   hypr-migrate-lua validate <out-dir> [--hyprland]

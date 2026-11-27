@@ -48,11 +48,15 @@ func parse(file, source string) ([]Node, error) {
 			name := strings.TrimSpace(parts[0])
 			value := stripInlineComment(strings.TrimSpace(parts[1]))
 			nodePos := baseNode{pos: Position{File: file, Line: lineNumber}, raw: line}
+			var section string
+			if len(stack) > 0 {
+				section = stack[len(stack)-1].Name
+			}
 			if strings.HasPrefix(name, "$ ") {
 				appendNode(Directive{baseNode: nodePos, Name: name, Value: value})
 			} else if strings.HasPrefix(name, "$") {
 				appendNode(Variable{baseNode: nodePos, Name: strings.TrimPrefix(name, "$"), Value: value})
-			} else if isDirective(name) {
+			} else if isDirective(name, section) {
 				appendNode(Directive{baseNode: nodePos, Name: name, Value: value})
 			} else {
 				appendNode(KeyValue{baseNode: nodePos, Key: name, Value: value})
@@ -106,12 +110,19 @@ func stripInlineComment(value string) string {
 	return value
 }
 
-func isDirective(name string) bool {
+func isDirective(name, section string) bool {
 	if strings.HasPrefix(name, "bind") {
 		return true
 	}
 	switch name {
-	case "source", "monitor", "env", "envd", "exec", "exec-once", "execr-once", "exec-shutdown", "windowrule", "windowrulev2", "layerrule", "workspace", "animation", "bezier", "gesture", "permission", "submap":
+	case "animation":
+		switch section {
+		case "windowrule", "windowrulev2", "layerrule", "workspace":
+			return false
+		default:
+			return true
+		}
+	case "source", "monitor", "env", "envd", "exec", "exec-once", "execr-once", "exec-shutdown", "windowrule", "windowrulev2", "layerrule", "workspace", "bezier", "gesture", "permission", "submap":
 		return true
 	default:
 		return false

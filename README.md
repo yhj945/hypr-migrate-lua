@@ -11,6 +11,7 @@ English | [简体中文](README.zh-CN.md)
 - Analyze a Hyprland configuration without writing output.
 - Convert one file or preserve a complete modular directory structure.
 - Validate Lua syntax, generated imports, and the main config through Hyprland.
+- Check legacy `hyprctl` calls in Hyprland, Hypridle, and custom scripts, with optional scanning of other desktop components and patch output.
 - Inspect an existing or temporary nested Hyprland session.
 - Install a verified migration beside the existing configuration and roll it back safely.
 - Report conversion coverage and manual-review items separately.
@@ -63,6 +64,9 @@ go run ./cmd/hypr-migrate-lua validate ./out
 # Also ask Hyprland to verify the generated main config
 go run ./cmd/hypr-migrate-lua validate ./out --hyprland
 
+# Separately check legacy commands in the desktop configuration
+go run ./cmd/hypr-migrate-lua check-hyprctl
+
 # Inspect an already-running Hyprland instance without changing it
 go run ./cmd/hypr-migrate-lua runtime-check --instance 1
 
@@ -97,6 +101,9 @@ After building to `./bin`:
 # Also ask Hyprland to verify the generated main config
 ./bin/hypr-migrate-lua validate ./out --hyprland
 
+# Separately check legacy commands in the desktop configuration
+./bin/hypr-migrate-lua check-hyprctl
+
 # Inspect an already-running Hyprland instance without changing it
 ./bin/hypr-migrate-lua runtime-check --instance 1
 
@@ -115,6 +122,7 @@ hypr-migrate-lua analyze ~/.config/hypr
 hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
 hypr-migrate-lua validate ./out
 hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua check-hyprctl
 hypr-migrate-lua runtime-check --instance 1
 hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
 hypr-migrate-lua apply ./out
@@ -126,12 +134,12 @@ hypr-migrate-lua rollback
 1. Run `analyze` to review coverage without writing Lua.
 2. Run `convert-dir` to create a separate output tree.
 3. Run `validate`, optionally with `--hyprland`.
-4. Review every `TODO: manual review` and flagged report item.
+4. Review every `TODO: manual review` and flagged report item. Run `check-hyprctl` to check commands that call Hyprland from configuration and scripts.
 5. Use `apply` only after the generated configuration is ready.
 
-Directory scans skip these paths by default:
+Directory conversion skips these paths by default:
 
-- `hyprlock.conf`
+- Companion configs `hypridle.conf`, `hyprlock.conf`, and `hyprpaper.conf`
 - descendant `hypr/` directories
 - `backup/`, `backups/`, and `.backup/`
 
@@ -145,6 +153,24 @@ This reduces noise from non-Hyprland main configs and backups. Conversion does n
 - `validate --hyprland` also runs `Hyprland --config ./out/hyprland.lua --verify-config`.
 
 The Hyprland verification command checks configuration; it does not launch a compositor session.
+
+### Check legacy hyprctl commands
+
+Run `check-hyprctl` separately from `analyze` and `convert-dir`. By default it scans `hypr/` under your user configuration directory. Use `--config-home` to select a different configuration root. Use `--include` for each additional configuration file or directory you want to inspect. Relative paths are resolved from the selected configuration root, and absolute paths must be inside it.
+
+```bash
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+hypr-migrate-lua check-hyprctl
+# Optional example for a user who has Waybar configured
+hypr-migrate-lua check-hyprctl --include waybar
+hypr-migrate-lua check-hyprctl --config-home "$config_home" --patch > ./hyprctl.patch
+```
+
+- The default scan covers `.conf` and `.lua` files under `hypr/`, including `hypridle.conf` and inline `exec` commands, plus common script files and extensionless scripts with a `#!` line under `hypr/custom/scripts/`. Included directories are scanned for common text configuration and script formats. Symbolic links, backup directories, and common dependency directories are skipped.
+- Each finding includes a file, line number, and replacement guidance. This is a static scan, so commands built from variables or generated at runtime may require further inspection.
+- The usage label identifies current config, an inactive plugin, old config, a test example, or unknown usage and explains the evidence. Static entrypoints and references identify configured calls. Actual execution requires runtime observation. When the current Hyprland session can be matched to the scanned configuration, the check queries its loaded plugins. Unknown usage is flagged for manual review.
+- `--patch` writes a unified diff to standard output and the report to standard error. Literal `hyprctl dispatch dpms off/on` calls in supported Hypridle command fields or standalone Hyprland `exec` assignments can get a patch. Findings involving shell composition or other uncertain cases require manual review. An empty diff means no findings could be patched.
+- The check only reads the configuration and never executes detected commands. Review the diff before using it. To test a nonempty diff against its source tree, run `patch --dry-run -p1 -d "$config_home" < ./hyprctl.patch`. Findings alone do not make the check fail.
 
 ### Check a running Hyprland instance
 
