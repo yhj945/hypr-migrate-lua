@@ -11,6 +11,7 @@ English | [简体中文](README.zh-CN.md)
 - Analyze a Hyprland configuration without writing output.
 - Convert one file or preserve a complete modular directory structure.
 - Validate Lua syntax, generated imports, and the main config through Hyprland.
+- Compare an existing Lua configuration with a new conversion and keep hand-written Lua in a separate file across releases.
 - Check legacy `hyprctl` calls in Hyprland, Hypridle, and custom scripts, with optional scanning of other desktop components and patch output.
 - Inspect an existing or temporary nested Hyprland session.
 - Install a verified migration beside the existing configuration and roll it back safely.
@@ -64,6 +65,9 @@ go run ./cmd/hypr-migrate-lua validate ./out
 # Also ask Hyprland to verify the generated main config
 go run ./cmd/hypr-migrate-lua validate ./out --hyprland
 
+# Review potential losses before applying the new configuration
+go run ./cmd/hypr-migrate-lua compare ./out
+
 # Separately check legacy commands in the desktop configuration
 go run ./cmd/hypr-migrate-lua check-hyprctl
 
@@ -101,6 +105,9 @@ After building to `./bin`:
 # Also ask Hyprland to verify the generated main config
 ./bin/hypr-migrate-lua validate ./out --hyprland
 
+# Review potential losses before applying the new configuration
+./bin/hypr-migrate-lua compare ./out
+
 # Separately check legacy commands in the desktop configuration
 ./bin/hypr-migrate-lua check-hyprctl
 
@@ -122,6 +129,7 @@ hypr-migrate-lua analyze ~/.config/hypr
 hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
 hypr-migrate-lua validate ./out
 hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua compare ./out
 hypr-migrate-lua check-hyprctl
 hypr-migrate-lua runtime-check --instance 1
 hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
@@ -134,8 +142,9 @@ hypr-migrate-lua rollback
 1. Run `analyze` to review coverage without writing Lua.
 2. Run `convert-dir` to create a separate output tree.
 3. Run `validate`, optionally with `--hyprland`.
-4. Review every `TODO: manual review` and flagged report item. Run `check-hyprctl` to check commands that call Hyprland from configuration and scripts.
-5. Use `apply` only after the generated configuration is ready.
+4. Review the conversion warnings and `TODO` comments. Run `check-hyprctl` separately to inspect commands in configuration files and scripts.
+5. Run `compare ./out` and review any customizations you want to keep.
+6. Use `apply` only after the generated configuration is ready.
 
 Directory conversion skips these paths by default:
 
@@ -153,6 +162,29 @@ This reduces noise from non-Hyprland main configs and backups. Conversion does n
 - `validate --hyprland` also runs `Hyprland --config ./out/hyprland.lua --verify-config`.
 
 The Hyprland verification command checks configuration; it does not launch a compositor session.
+
+### Compare with the current Lua configuration
+
+`compare <out-dir> [--config-root <dir>]` reads the current `hyprland.lua` on disk and the candidate entrypoint in the output directory. The default configuration root is `~/.config/hypr`.
+
+- The comparison follows statically resolvable imports from each entrypoint. It skips unreferenced releases and backups. If there is no current entrypoint, the report says so.
+- The report flags missing or changed window rules, bindings, event handlers, autostart entries and plugin settings. It also highlights potential duplicates and additional autostart entries. These warnings do not change the exit status.
+- A binding moved between a submap and the global scope is reported even if its action is unchanged. The comparison distinguishes key presses from releases.
+- Review both locations in a conflict warning. An extension may override a plugin setting or assign another action to the same trigger. Existing multi-action bindings in the same order are preserved without a new warning.
+- Review dynamic imports, conditional code and helper functions separately. For example, a registered callback can keep the same name while its implementation changes.
+- The command never executes Lua, writes files or merges changes. Matching counts alone cannot establish equivalent runtime behavior.
+
+### Keep hand-written Lua across releases
+
+To keep customizations outside the generated tree, create `custom/hypr-migrate.lua` under the configuration root **before running `apply`**. Use a trusted regular file and avoid symlinks.
+
+Copy only the Lua you want to keep. The tool does not extract or rewrite it. Check for duplicate event handlers if your converted configuration loads a script that handles the same events.
+
+- `compare` includes this file on the candidate side when present. Standalone `validate ./out` checks only the output directory.
+- `apply` verifies the combined configuration. The managed root entrypoint loads the versioned configuration first, then the extension. Later edits take effect at the next config load without another `apply`.
+- If a plugin is optional, check that it is available before configuring it. An unknown plugin setting can fail Hyprland verification even inside `pcall`.
+- `rollback` restores the previous entrypoint. The extension itself is never backed up or rolled back.
+- If the previous managed entrypoint needs the extension and the file is missing, linked or not a regular file, rollback stops without changing the entrypoint or history. Restore the file and retry. An empty regular file disables the extension while keeping older entrypoints usable.
 
 ### Check legacy hyprctl commands
 
@@ -220,13 +252,13 @@ Nested mode verifies that a real Hyprland process can load the copied Lua config
 
 ### Apply and roll back a converted config
 
-`apply <out-dir>` performs these steps:
+**Run `compare` first if you want to review changes before installation.** `apply` prints comparison warnings before writing files and continues without waiting for confirmation. Validation failures and existing safeguards still block installation.
 
-1. validates the converted tree with `luac`;
-2. copies it into a version-named child of `~/.config/hypr/lua/`;
-3. rewrites generated root-relative `require("./...")` calls for that location;
-4. runs `Hyprland --verify-config` against a temporary root-level loader; and
-5. atomically replaces `~/.config/hypr/hyprland.lua` and updates `~/.config/hypr/lua/state.json` only after validation passes.
+1. `apply <out-dir>` validates the converted tree with `luac`.
+2. It copies the output into a versioned directory under `~/.config/hypr/lua/`.
+3. It rewrites generated root-relative `require("./...")` calls for that location.
+4. It runs `Hyprland --verify-config` against a temporary root loader that includes the optional extension.
+5. Only after validation passes does it atomically replace `~/.config/hypr/hyprland.lua` and update `~/.config/hypr/lua/state.json`.
 
 Installed files use this layout:
 
@@ -237,7 +269,9 @@ Installed files use this layout:
 │   ├── 20260819T120000Z/
 │   ├── backups/20260819T120000Z/
 │   └── state.json
-├── custom/scripts/
+├── custom/
+│   ├── scripts/
+│   └── hypr-migrate.lua    # optional, user-managed
 └── existing .conf files and directories
 ```
 
@@ -254,9 +288,10 @@ Important safety boundaries:
 - Rollback is refused if the managed loader or recorded backup was edited, or if the state file is corrupt.
 - User changes are never silently overwritten.
 
-Use `--config-root <dir>` to test another configuration root safely:
+To try these commands in an existing test directory, pass the same `--config-root <dir>` to each command.
 
 ```bash
+hypr-migrate-lua compare ./out --config-root /tmp/test-hypr
 hypr-migrate-lua apply ./out --config-root /tmp/test-hypr
 hypr-migrate-lua rollback --config-root /tmp/test-hypr
 ```
@@ -272,7 +307,7 @@ For a one-value window-rule `size`:
 - the value is treated as width;
 - `monitor_w`/`window_w` becomes `monitor_h`/`window_h` for the inferred height;
 - `window_h` is used when the original value has no axis variable; and
-- the generated rule stays active, with a nearby `TODO` and a flagged report note.
+- the generated rule stays active, with a nearby `TODO` and a warning in the conversion report.
 
 Other ambiguous constructs remain marked with `TODO: manual review`.
 
@@ -302,7 +337,7 @@ The converter is intentionally conservative. A directive is reported as supporte
 | Partial | other `bind*` forms | Converts known flags and common dispatchers; unknown dispatchers remain manual review. |
 | Unsupported | `execr-once` | Preserves the input as a `TODO: manual review` because equivalent Lua semantics are not confirmed. |
 
-Unsupported or uncertain input is retained in generated comments and included in the conversion report. Always review flagged items before applying a migration.
+Unsupported or uncertain input is retained in generated comments and included in the conversion report. Always review conversion warnings before applying a migration.
 
 ## Releases
 

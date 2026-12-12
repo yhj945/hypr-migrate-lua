@@ -65,6 +65,8 @@ func run(args []string) error {
 		return runValidate(flags.Args()[1:])
 	case "runtime-check":
 		return runRuntimeCheck(flags.Args()[1:])
+	case "compare":
+		return runCompare(flags.Args()[1:])
 	case "apply":
 		return runApply(flags.Args()[1:])
 	case "rollback":
@@ -566,6 +568,7 @@ Usage:
   hypr-migrate-lua validate <out-dir> [--hyprland]
   hypr-migrate-lua runtime-check --instance <signature-or-index>
   hypr-migrate-lua runtime-check --config <hyprland.lua> --launch-nested
+  hypr-migrate-lua compare <out-dir> [--config-root <dir>]
   hypr-migrate-lua apply <out-dir> [--config-root <dir>]
   hypr-migrate-lua rollback [--config-root <dir>]`)
 }

@@ -11,6 +11,7 @@
 - 只分析 Hyprland 配置，不写入任何转换结果。
 - 转换单个文件，或保留完整的模块化目录结构。
 - 校验 Lua 语法、生成的引用以及 Hyprland 主配置。
+- 对比现有 Lua 配置与新转换结果，用独立文件跨版本保留手写 Lua。
 - 检查 Hyprland、Hypridle 和自定义脚本中的旧 `hyprctl` 调用，可按需扫描其他桌面组件并输出补丁。
 - 检查现有 Hyprland 实例，或启动临时嵌套会话进行验证。
 - 将通过校验的迁移结果安装到现有配置旁，并支持安全回滚。
@@ -64,6 +65,9 @@ go run ./cmd/hypr-migrate-lua validate ./out
 # 再让 Hyprland 校验生成的主配置
 go run ./cmd/hypr-migrate-lua validate ./out --hyprland
 
+# 应用前检查可能丢失的自定义配置
+go run ./cmd/hypr-migrate-lua compare ./out
+
 # 单独检查桌面配置中的旧命令
 go run ./cmd/hypr-migrate-lua check-hyprctl
 
@@ -99,6 +103,9 @@ go run ./cmd/hypr-migrate-lua rollback
 # 再让 Hyprland 校验生成的主配置
 ./bin/hypr-migrate-lua validate ./out --hyprland
 
+# 应用前检查可能丢失的自定义配置
+./bin/hypr-migrate-lua compare ./out
+
 # 单独检查桌面配置中的旧命令
 ./bin/hypr-migrate-lua check-hyprctl
 
@@ -116,6 +123,7 @@ hypr-migrate-lua analyze ~/.config/hypr
 hypr-migrate-lua convert-dir ~/.config/hypr --out ./out
 hypr-migrate-lua validate ./out
 hypr-migrate-lua validate ./out --hyprland
+hypr-migrate-lua compare ./out
 hypr-migrate-lua check-hyprctl
 hypr-migrate-lua runtime-check --instance 1
 hypr-migrate-lua runtime-check --config ./out/hyprland.lua --launch-nested
@@ -128,8 +136,9 @@ hypr-migrate-lua rollback
 1. 运行 `analyze`，在不写入 Lua 的情况下检查适配情况。
 2. 运行 `convert-dir`，生成独立的输出目录。
 3. 运行 `validate`，并按需增加 `--hyprland`。
-4. 检查所有 `TODO: manual review` 和报告中的 flagged 项，并运行 `check-hyprctl` 检查配置和脚本对 Hyprland 的命令调用。
-5. 确认生成配置可用后，再运行 `apply`。
+4. 检查转换警告和 `TODO` 注释。单独运行 `check-hyprctl` 检查配置文件和脚本中的命令。
+5. 运行 `compare ./out`，确认需要保留哪些自定义配置。
+6. 确认生成配置可用后，再运行 `apply`。
 
 目录转换默认跳过：
 
@@ -147,6 +156,29 @@ hypr-migrate-lua rollback
 - `validate --hyprland` 还会执行 `Hyprland --config ./out/hyprland.lua --verify-config`。
 
 Hyprland 的验证命令只检查配置，不会启动 compositor 会话。
+
+### 对比当前 Lua 配置
+
+`compare <out-dir> [--config-root <dir>]` 对比磁盘上的当前 `hyprland.lua` 和输出目录中的候选入口。配置根目录默认为 `~/.config/hypr`。
+
+- 工具从两个入口分别跟踪可静态解析的引用，跳过未引用的旧版本和备份。首次迁移时如果没有当前 Lua 入口，报告会明确说明。
+- 报告会标出可能缺失或变化的窗口规则、快捷键、事件回调、自启动项和插件设置，也会提示可能的重复注册和额外的自启动项。这些警告不改变退出状态。
+- 快捷键在子映射（`submap`）和全局之间移动时，即使动作相同也会提示。按下和松开分开比较。
+- 冲突提示会列出两处位置。请检查扩展是否覆盖了插件设置，或给同一触发条件增加了其他动作。原有的多动作快捷键在顺序和内容不变时不会新增警告。
+- 动态引用、条件分支和辅助函数需要单独复核。例如，已注册的回调函数可能名称未变，但实现已经改变。
+- 此命令不执行 Lua、不写文件，也不自动合并改动。即使两边的数量相同，实际运行效果也可能不同。
+
+### 跨版本保留手写 Lua
+
+如需将自定义逻辑保存在生成目录之外，请在**运行 `apply` 前**自行创建配置根目录下的 `custom/hypr-migrate.lua`。使用可信的普通文件，避免使用符号链接。
+
+请只复制需要保留的 Lua，工具不会自动提取或改写这些代码。如果转换结果已加载处理相同事件的脚本，请检查是否重复注册了事件回调。
+
+- 文件存在时，`compare` 会将它纳入候选配置。单独执行 `validate ./out` 只检查输出目录。
+- `apply` 会校验组合后的配置。受管根入口先加载版本目录中的入口，再加载扩展。以后编辑扩展无需再次执行 `apply`，下次加载配置时即可生效。
+- 对于可选插件，请先判断插件是否可用，再设置其选项。即使用了 `pcall`，Hyprland 也可能因未知的插件配置项而拒绝配置。
+- `rollback` 恢复上一个入口，扩展文件本身不参与备份或回滚。
+- 如果旧的受管入口依赖扩展，而扩展缺失、涉及符号链接或不是普通文件，回滚会停止，当前入口与回滚记录保持不变。恢复文件后可重试。如需停用扩展，可以保留一个空的普通文件，确保旧入口仍能加载。
 
 ### 检查旧版 hyprctl 命令
 
@@ -214,12 +246,12 @@ hypr-migrate-lua runtime-check --instance 0b26d6c18f61
 
 ### 应用和回滚转换配置
 
-`apply <out-dir>` 会依次：
+**如需在安装前复核差异，请先运行 `compare`。** `apply` 会在写入文件前显示对比警告，随后继续安装，不等待交互确认。校验失败或触发现有保护机制时仍会停止安装。
 
-1. 使用 `luac` 校验转换目录；
-2. 将其复制到 `~/.config/hypr/lua/` 下以版本命名的子目录；
-3. 为该目录重写生成的根相对 `require("./...")`；
-4. 使用临时根 loader 执行 `Hyprland --verify-config`；
+1. `apply <out-dir>` 使用 `luac` 校验转换目录。
+2. 将其复制到 `~/.config/hypr/lua/` 下以版本命名的子目录。
+3. 为该目录重写生成的根相对 `require("./...")`。
+4. 使用包含可选扩展的临时根入口执行 `Hyprland --verify-config`。
 5. 仅在校验通过后，原子替换 `~/.config/hypr/hyprland.lua` 并更新 `~/.config/hypr/lua/state.json`。
 
 安装后的目录结构如下：
@@ -231,7 +263,9 @@ hypr-migrate-lua runtime-check --instance 0b26d6c18f61
 │   ├── 20260819T120000Z/
 │   ├── backups/20260819T120000Z/
 │   └── state.json
-├── custom/scripts/
+├── custom/
+│   ├── scripts/
+│   └── hypr-migrate.lua    # 可选，由用户维护
 └── existing .conf files and directories
 ```
 
@@ -248,9 +282,10 @@ hypr-migrate-lua runtime-check --instance 0b26d6c18f61
 - 如果受管 loader 或已记录备份被编辑，或者状态文件损坏，工具会拒绝回滚。
 - 工具不会静默覆盖用户修改。
 
-使用 `--config-root <dir>` 可以安全测试其他配置根目录：
+如需在已有测试目录中尝试以下命令，请为每条命令指定相同的 `--config-root <dir>`。
 
 ```bash
+hypr-migrate-lua compare ./out --config-root /tmp/test-hypr
 hypr-migrate-lua apply ./out --config-root /tmp/test-hypr
 hypr-migrate-lua rollback --config-root /tmp/test-hypr
 ```
@@ -266,7 +301,7 @@ hypr-migrate-lua rollback --config-root /tmp/test-hypr
 - 该值会被视为宽度；
 - `monitor_w`/`window_w` 会转换为 `monitor_h`/`window_h`，用于推导高度；
 - 原值没有坐标轴变量时使用 `window_h`；
-- 规则仍保持启用，并在附近生成 `TODO` 和 flagged 报告提示。
+- 规则仍保持启用，附近会生成 `TODO` 注释，转换报告中也会显示警告。
 
 其他语义不明确的配置仍会标记为 `TODO: manual review`。
 
@@ -296,7 +331,7 @@ hypr-migrate-lua rollback --config-root /tmp/test-hypr
 | 部分支持 | 其他 `bind*` 形式 | 转换已知 flag 和常用 dispatcher；未知 dispatcher 保留为人工复核项。 |
 | 不支持 | `execr-once` | 因尚未确认等价 Lua 语义，原始输入会以 `TODO: manual review` 保留。 |
 
-不支持或语义不确定的输入会保留在生成的注释中，并写入转换报告。应用迁移结果前应检查所有 flagged 项。
+不支持或语义不确定的输入会保留在生成的注释中，并写入转换报告。应用迁移结果前应检查所有转换警告。
 
 ## 发布产物
 

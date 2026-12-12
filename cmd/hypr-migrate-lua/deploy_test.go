@@ -178,6 +178,50 @@ func TestRollbackRefusesModifiedManagedEntrypoint(t *testing.T) {
 	}
 }
 
+func TestRollbackRequiresPreviousManagedExtension(t *testing.T) {
+	root, out := t.TempDir(), writeDeploymentTestOutput(t)
+	entry := filepath.Join(root, "hyprland.lua")
+	state := filepath.Join(root, "lua", "state.json")
+	extension := filepath.Join(root, "custom", "hypr-migrate.lua")
+	stubDeploymentCommands(t, nil)
+	writeDeploymentTestFile(t, extension, "-- user extension\n", 0o600)
+	if err := run([]string{"apply", out, "--config-root", root}); err != nil {
+		t.Fatal(err)
+	}
+	first := readDeploymentTestFile(t, entry)
+	if err := os.Rename(extension, extension+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"apply", out, "--config-root", root}); err != nil {
+		t.Fatal(err)
+	}
+	active, history := readDeploymentTestFile(t, entry), readDeploymentTestFile(t, state)
+	rollback := []string{"rollback", "--config-root", root}
+	checkRefused := func() {
+		t.Helper()
+		if err := run(rollback); err == nil || !strings.Contains(err.Error(), "hypr-migrate.lua") {
+			t.Fatalf("expected refusal for unavailable extension, got %v", err)
+		}
+		if readDeploymentTestFile(t, entry) != active || readDeploymentTestFile(t, state) != history {
+			t.Fatal("failed rollback changed the entrypoint or history")
+		}
+	}
+	checkRefused()
+	if err := os.Symlink(extension+".saved", extension); err != nil {
+		t.Fatal(err)
+	}
+	checkRefused()
+	if err := os.Rename(extension+".saved", extension); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(rollback); err != nil {
+		t.Fatal(err)
+	}
+	if readDeploymentTestFile(t, entry) != first {
+		t.Fatal("retry did not restore the previous entrypoint")
+	}
+}
+
 func TestRollbackRejectsCorruptState(t *testing.T) {
 	configRoot := t.TempDir()
 	writeDeploymentTestFile(t, filepath.Join(configRoot, "lua", "state.json"), "not json\n", 0o600)

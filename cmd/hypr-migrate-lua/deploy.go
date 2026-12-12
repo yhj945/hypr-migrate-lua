@@ -12,9 +12,12 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/yhj945/hypr-migrate-lua/internal/luacompare"
 )
 
 const deploymentStateVersion = 1
+const extensionRequire = `require("./` + luacompare.Extension + `")` + "\n"
 
 var (
 	deploymentNow             = time.Now
@@ -38,18 +41,23 @@ type deploymentRecord struct {
 	AppliedAt      string `json:"applied_at"`
 }
 
+func runCompare(args []string) error {
+	outputRoot, configRoot, err := parseDeploymentArgs("compare", args)
+	if err != nil {
+		return err
+	}
+	report, err := luacompare.Compare(configRoot, outputRoot)
+	if err != nil {
+		return err
+	}
+	report.Print(os.Stdout)
+	return nil
+}
+
 func runApply(args []string) error {
-	outputRoot, configRoot, err := parseApplyArgs(args)
+	outputRoot, configRoot, err := parseDeploymentArgs("apply", args)
 	if err != nil {
 		return err
-	}
-	configRoot, err = resolveConfigRoot(configRoot)
-	if err != nil {
-		return err
-	}
-	outputRoot, err = filepath.Abs(outputRoot)
-	if err != nil {
-		return fmt.Errorf("resolve converted output: %w", err)
 	}
 	if err := ensureDeployableOutput(outputRoot); err != nil {
 		return err
@@ -67,6 +75,22 @@ func runApply(args []string) error {
 	entrypointPath := filepath.Join(configRoot, "hyprland.lua")
 	if err := verifyActiveEntrypoint(entrypointPath, state); err != nil {
 		return err
+	}
+
+	report, err := luacompare.Compare(configRoot, outputRoot)
+	if err != nil {
+		return err
+	}
+	if len(report.Warnings) > 0 {
+		fmt.Fprintln(os.Stderr, "WARNING: review these differences before switching to the new configuration. Continuing non-interactive apply.")
+		report.Print(os.Stderr)
+	}
+	if report.HasExtension {
+		extension := filepath.Join(configRoot, luacompare.Extension)
+		if output, err := runCommand("luac", "-p", extension); err != nil {
+			return fmt.Errorf("local extension syntax: %s: %w: %s", extension, err, bytes.TrimSpace(output))
+		}
+		fmt.Printf("including local extension: %s\n", extension)
 	}
 
 	id, releaseDir, backupDir, err := nextDeploymentPaths(luaRoot, deploymentNow().UTC())
@@ -99,6 +123,9 @@ func runApply(args []string) error {
 	}
 
 	loader := deploymentLoader(id)
+	if report.HasExtension {
+		loader = append(loader, extensionRequire...)
+	}
 	if err := verifyDeploymentLoader(configRoot, loader); err != nil {
 		return err
 	}
@@ -192,6 +219,17 @@ func runRollback(args []string) error {
 		if deploymentHash(previous) != record.PreviousSHA256 {
 			return fmt.Errorf("deployment backup was modified; refusing rollback: %s", backupPath)
 		}
+		// The first backup belongs to the user. Only managed loaders have
+		// a known dependency on the separately maintained extension.
+		if len(state.History) > 0 && bytes.Contains(previous, []byte(extensionRequire)) {
+			present, err := luacompare.ExtensionExists(configRoot)
+			if err != nil {
+				return fmt.Errorf("cannot roll back to a loader requiring %s: %w", luacompare.Extension, err)
+			}
+			if !present {
+				return fmt.Errorf("previous loader requires %s; restore the file before retrying rollback", luacompare.Extension)
+			}
+		}
 		mode := os.FileMode(record.PreviousMode)
 		if mode == 0 {
 			mode = 0o600
@@ -234,32 +272,32 @@ func runRollback(args []string) error {
 	return nil
 }
 
-func parseApplyArgs(args []string) (string, string, error) {
+func parseDeploymentArgs(command string, args []string) (string, string, error) {
 	var outputRoot string
 	configRoot := ""
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--config-root":
-			if i+1 >= len(args) {
-				return "", "", fmt.Errorf("apply requires --config-root value")
+			if i+1 >= len(args) || args[i+1] == "" || strings.HasPrefix(args[i+1], "--") {
+				return "", "", fmt.Errorf("%s requires --config-root value", command)
 			}
 			if configRoot != "" {
-				return "", "", fmt.Errorf("apply accepts --config-root only once")
+				return "", "", fmt.Errorf("%s accepts --config-root only once", command)
 			}
 			configRoot = args[i+1]
 			i++
 		default:
 			if strings.HasPrefix(args[i], "-") {
-				return "", "", fmt.Errorf("apply unknown argument %q", args[i])
+				return "", "", fmt.Errorf("%s unknown argument %q", command, args[i])
 			}
 			if outputRoot != "" {
-				return "", "", fmt.Errorf("apply accepts one converted output directory")
+				return "", "", fmt.Errorf("%s accepts one converted output directory", command)
 			}
 			outputRoot = args[i]
 		}
 	}
 	if outputRoot == "" {
-		return "", "", fmt.Errorf("apply requires <out-dir>")
+		return "", "", fmt.Errorf("%s requires <out-dir>", command)
 	}
 	if configRoot == "" {
 		var err error
@@ -267,6 +305,14 @@ func parseApplyArgs(args []string) (string, string, error) {
 		if err != nil {
 			return "", "", err
 		}
+	}
+	configRoot, err := resolveConfigRoot(configRoot)
+	if err != nil {
+		return "", "", err
+	}
+	outputRoot, err = filepath.Abs(outputRoot)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve converted output: %w", err)
 	}
 	return outputRoot, configRoot, nil
 }
