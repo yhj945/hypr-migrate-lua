@@ -815,8 +815,10 @@ func ruleEntries(value string, legacySelectorKey string) ([]tableEntry, bool) {
 	var entries []tableEntry
 	var match []tableEntry
 	for index, field := range fields {
-		if key, rest, ok := strings.Cut(field, ":"); ok {
-			key = strings.TrimSpace(key)
+		// Only a colon after a single key denotes a matcher, not one in "workspace name:...".
+		key, rest, hasColon := strings.Cut(field, ":")
+		key = strings.TrimSpace(key)
+		if hasColon && !strings.ContainsAny(key, " \t") {
 			rest = strings.TrimSpace(rest)
 			if key == "match" {
 				matchKey, matchValue, matchOK := strings.Cut(rest, " ")
@@ -829,7 +831,7 @@ func ruleEntries(value string, legacySelectorKey string) ([]tableEntry, bool) {
 			match = append(match, tableEntry{key: normalizeRuleKey(key), value: luaQuote(rest)})
 			continue
 		}
-		if index > 0 && !strings.Contains(field, " ") {
+		if index > 0 && !strings.ContainsAny(field, " \t") {
 			match = append(match, tableEntry{key: legacySelectorKey, value: luaQuote(field)})
 			continue
 		}
@@ -850,12 +852,15 @@ func ruleAction(field string) (string, string) {
 	if field == "" {
 		return "", ""
 	}
-	name, value, hasValue := strings.Cut(field, " ")
-	name = normalizeRuleKey(name)
-	if !hasValue {
-		return name, "true"
+	sep := strings.IndexAny(field, " \t")
+	if sep < 0 {
+		return normalizeRuleKey(field), "true"
 	}
-	value = strings.TrimSpace(value)
+	name := normalizeRuleKey(field[:sep])
+	value := strings.TrimSpace(field[sep:])
+	if name == "workspace" {
+		return name, luaQuote(value)
+	}
 	switch value {
 	case "on", "true", "yes":
 		return name, "true"

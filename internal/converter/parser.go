@@ -122,7 +122,9 @@ func isDirective(name, section string) bool {
 		default:
 			return true
 		}
-	case "source", "monitor", "env", "envd", "exec", "exec-once", "execr-once", "exec-shutdown", "windowrule", "windowrulev2", "layerrule", "workspace", "bezier", "gesture", "permission", "submap":
+	case "workspace":
+		return section != "windowrule" && section != "windowrulev2"
+	case "source", "monitor", "env", "envd", "exec", "exec-once", "execr-once", "exec-shutdown", "windowrule", "windowrulev2", "layerrule", "bezier", "gesture", "permission", "submap":
 		return true
 	default:
 		return false

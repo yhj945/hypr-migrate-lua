@@ -425,7 +425,7 @@ func ruleSectionEntries(section Section, workspace bool) ([]tableEntry, *sizeInf
 			}
 			var value string
 			switch key {
-			case "animation":
+			case "animation", "workspace":
 				value = luaQuote(n.Value)
 			case "border_size":
 				value = formatValue(n.Value)
